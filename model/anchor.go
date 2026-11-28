@@ -229,12 +229,19 @@ func (a Anchor) Validate() error {
 		return fmt.Errorf("anchor %s: tier %d out of range [1,3]", a.ID, a.Tier)
 	}
 
-	// Invariant 4 (design §6): provenance_kind != "proof" ⟹ proof-* fields absent.
-	// Restored to PR #74 form; CTH #88 P-legacy maps to theory (no proof_state) by
-	// default per the design-invariant-preserving rule. Decisions-file override
-	// can set provenance_kind="proof" + proof_state="written" + synthesize a
+	// Invariant 4 (design §6): provenance_kind ∉ {"proof", "derivation"} ⟹ proof-*
+	// fields absent. Restored to PR #74 form; CTH #88 P-legacy maps to theory (no
+	// proof_state) by default per the design-invariant-preserving rule. Decisions-file
+	// override can set provenance_kind="proof" + proof_state="written" + synthesize a
 	// stub verification record for legacy P-with-proof-file anchors.
-	if a.ProvenanceKind != ProvenanceKindProof && a.ProvenanceKind != ProvenanceKindUnknown {
+	//
+	// PR #101 (9bf78a0, beekeeper-approved) added ProvenanceKindDerivation so a
+	// kernel-verified derived result can show its verified Lean without over-claiming
+	// provenance_kind="proof" (never eligible for PROVEN, per the enum's own comment).
+	// #101 widened the JSON schema and doc/SCHEMA-GUIDE.md accordingly; this Go
+	// invariant was never updated to match, so every real derivation anchor with
+	// verification evidence failed Validate() (confluent-trust#144).
+	if a.ProvenanceKind != ProvenanceKindProof && a.ProvenanceKind != ProvenanceKindDerivation && a.ProvenanceKind != ProvenanceKindUnknown {
 		if a.ProofState != ProofStateUnknown {
 			return fmt.Errorf("anchor %s: provenance_kind %s cannot carry proof_state", a.ID, a.ProvenanceKind)
 		}

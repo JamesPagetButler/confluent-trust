@@ -205,6 +205,50 @@ func TestInvariant4_TheoryWithVerification_Negative(t *testing.T) {
 	}
 }
 
+// TestInvariant4_DerivationWithProofFields_Positive is confluent-trust#144:
+// PR #101 (beekeeper-approved) widened Invariant 4 to let provenance_kind
+// "derivation" carry proof_state/proof_language/theorems/verification —
+// a kernel-verified derived result showing its verified Lean without
+// over-claiming provenance_kind "proof" — but the Go invariant was never
+// updated to match the JSON schema + doc/SCHEMA-GUIDE.md, so every real
+// derivation anchor with verification evidence failed Validate().
+func TestInvariant4_DerivationWithProofFields_Positive(t *testing.T) {
+	a := baseAnchor("PROOF-inv4-derivation-pos")
+	a.ProvenanceKind = ProvenanceKindDerivation
+	a.ProofState = ProofStateVerified
+	a.ProofLanguage = proofLanguageLean4
+	a.Theorems = []TheoremRef{{Name: "thm", Status: TheoremStatusVerified}}
+	a.Verification = verificationRecord()
+	if err := a.Validate(); err != nil {
+		t.Errorf("expected valid: derivation may carry proof fields, got: %v", err)
+	}
+}
+
+// TestInvariant4_ValidateDoesNotMutateProvenanceKind is a narrow regression
+// guard, named for exactly what it checks (per cartan's and qbp-oppenheimer's
+// #145 review: the original name overclaimed). Validate() is read-only on
+// ProvenanceKind — a passing call on a fully-verified derivation can't make
+// it start comparing equal to ProvenanceKindProof, because Validate() never
+// writes to the field at all. This is NOT evidence that any grader keeps
+// "derivation" and "proof" apart; that evidence is the out-of-repo-grader
+// finding recorded in the #145 PR body (no PROVEN/formal-grade classifier
+// exists in confluent-trust's own Go code; Gleipnir's tier_F per #186/#189
+// keys off verification.lean_identity + the CI axiom audit, never
+// provenance_kind).
+func TestInvariant4_ValidateDoesNotMutateProvenanceKind(t *testing.T) {
+	a := baseAnchor("PROOF-inv4-derivation-kind-check")
+	a.ProvenanceKind = ProvenanceKindDerivation
+	a.ProofState = ProofStateVerified
+	a.Theorems = []TheoremRef{{Name: "thm", Status: TheoremStatusVerified}}
+	a.Verification = verificationRecord()
+	if err := a.Validate(); err != nil {
+		t.Fatalf("expected valid, got: %v", err)
+	}
+	if a.ProvenanceKind != ProvenanceKindDerivation {
+		t.Errorf("ProvenanceKind: want unchanged (derivation), got %s", a.ProvenanceKind)
+	}
+}
+
 func TestInvariant4_TheoryWithNoProsFields_Positive(t *testing.T) {
 	a := baseAnchor("PROOF-inv4-theory-pos")
 	a.ProvenanceKind = ProvenanceKindTheory

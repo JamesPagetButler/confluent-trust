@@ -169,7 +169,7 @@ Per CTH #71 §"Proposed schema invariants" + Invariant 5 added by my review §5.
 
 **Invariant 3:** `proof_state == "verified"` ⟹ all theorems in `theorems[]` have `status: "verified"`. The rollup must match the per-theorem state. Runtime in `model.Anchor.Validate()`.
 
-**Invariant 4:** `provenance_kind != "proof"` ⟹ `proof_state`, `proof_language`, `proof_file`, `theorems`, `verification` are all null or absent. Non-proof anchors don't carry proof-specific fields.
+**Invariant 4:** `provenance_kind ∉ {"proof", "derivation"}` ⟹ `proof_state`, `proof_language`, `proof_file`, `theorems`, `verification` are all null or absent. Non-proof, non-derivation anchors don't carry proof-specific fields. (Widened by PR #101, beekeeper-approved, 2026-09-03: a `derivation` anchor is a kernel-verified derived result that may show its verified Lean evidence without over-claiming `provenance_kind: "proof"` — it is never eligible for the PROVEN classification that `"proof"` is. This text lagged #101's schema + `doc/SCHEMA-GUIDE.md` change until confluent-trust#144.)
 
 **Invariant 5 (NEW — phantom-artifact rule):** `theorems[].status == "not_started"` ⟹ theorem name does **not** appear in `proof_file` on disk. Transitioning to `written` requires CI lint (via `cth lean-link` per #54) to find the name in the file. Closes §2.g phantom-artifact gap for forward-declared theorems.
 
