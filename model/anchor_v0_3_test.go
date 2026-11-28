@@ -224,15 +224,18 @@ func TestInvariant4_DerivationWithProofFields_Positive(t *testing.T) {
 	}
 }
 
-// TestInvariant4_DerivationNeverEqualsProofKind guards the trust boundary
-// cartan flagged on #144's review (live-test seq6198): widening Invariant 4
-// to allow "derivation" alongside "proof" must never let a derivation be
-// read AS "proof" by a downstream grader. The kind value itself stays
-// distinct — carrying verification does not change what kind an anchor is
-// — and this is the whole basis for provenance_kind-keyed classification
-// (formal-grade / PROVEN / Gleipnir tier_F) staying correct regardless of
-// which proof-* fields are populated.
-func TestInvariant4_DerivationNeverEqualsProofKind(t *testing.T) {
+// TestInvariant4_ValidateDoesNotMutateProvenanceKind is a narrow regression
+// guard, named for exactly what it checks (per cartan's and qbp-oppenheimer's
+// #145 review: the original name overclaimed). Validate() is read-only on
+// ProvenanceKind — a passing call on a fully-verified derivation can't make
+// it start comparing equal to ProvenanceKindProof, because Validate() never
+// writes to the field at all. This is NOT evidence that any grader keeps
+// "derivation" and "proof" apart; that evidence is the out-of-repo-grader
+// finding recorded in the #145 PR body (no PROVEN/formal-grade classifier
+// exists in confluent-trust's own Go code; Gleipnir's tier_F per #186/#189
+// keys off verification.lean_identity + the CI axiom audit, never
+// provenance_kind).
+func TestInvariant4_ValidateDoesNotMutateProvenanceKind(t *testing.T) {
 	a := baseAnchor("PROOF-inv4-derivation-kind-check")
 	a.ProvenanceKind = ProvenanceKindDerivation
 	a.ProofState = ProofStateVerified
@@ -241,11 +244,8 @@ func TestInvariant4_DerivationNeverEqualsProofKind(t *testing.T) {
 	if err := a.Validate(); err != nil {
 		t.Fatalf("expected valid, got: %v", err)
 	}
-	if a.ProvenanceKind == ProvenanceKindProof {
-		t.Fatal("a derivation anchor must never compare equal to ProvenanceKindProof, even fully verified")
-	}
 	if a.ProvenanceKind != ProvenanceKindDerivation {
-		t.Errorf("ProvenanceKind: want derivation (unchanged by Validate), got %s", a.ProvenanceKind)
+		t.Errorf("ProvenanceKind: want unchanged (derivation), got %s", a.ProvenanceKind)
 	}
 }
 
