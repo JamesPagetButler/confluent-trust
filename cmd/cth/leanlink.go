@@ -123,9 +123,14 @@ func runLeanLink(args []string) error {
 		return err
 	}
 
-	theorems, err := leanlink.WalkCorpus(corpusRoot)
+	theorems, warnings, err := leanlink.WalkCorpus(corpusRoot)
 	if err != nil {
 		return fmt.Errorf("lean-link: walk corpus %s: %w", corpusRoot, err)
+	}
+	// confluent-trust#146: surface any unbalanced namespace/section/mutual
+	// nest found while walking the corpus.
+	for _, w := range warnings {
+		fmt.Fprintf(os.Stderr, "lean-link: warning: %s\n", w)
 	}
 
 	spec, err := leanlink.ReadToolchainSpec(corpusRoot)

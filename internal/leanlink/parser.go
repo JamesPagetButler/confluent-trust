@@ -15,8 +15,15 @@ import (
 
 // TheoremDecl captures one declaration found in a .lean file.
 type TheoremDecl struct {
-	// Name is the theorem / lemma / example / def / abbrev / structure identifier.
+	// Name is the theorem / lemma / example / def / abbrev / structure identifier,
+	// exactly as written after the keyword (no enclosing namespace prefix).
 	Name string
+	// FQName is Name prefixed with every enclosing `namespace ... end` block
+	// active at the declaration (dot-joined), per Lean 4's actual naming rule
+	// (`section` blocks do NOT contribute a prefix). Equal to Name when no
+	// namespace is open. Best-effort: a namespace/end this file's own parser
+	// cannot see (e.g. opened in an included file) is not reflected.
+	FQName string
 	// Kind is one of "theorem", "lemma", "example", "def", "abbrev", or
 	// "structure". Only "theorem" and "lemma" count as an actual proof
 	// obligation (see isProofKind in reconcile.go, confluent-trust#130).
@@ -51,14 +58,77 @@ var (
 	// reAxiomDecl matches an inline axiom declaration and captures the name.
 	// Group 1 = axiom name. Same Unicode-aware class as reDeclStart (CTH #125).
 	reAxiomDecl = regexp.MustCompile(`\baxiom\s+([\p{L}_][\p{L}\p{N}_'.!?]*)`)
+
+	// reNamespaceStart matches a `namespace Foo.Bar` line. Group 1 = the
+	// (possibly dotted) namespace name. Namespace blocks prefix every
+	// declaration inside them with their name, per Lean 4 naming rules.
+	reNamespaceStart = regexp.MustCompile(`^\s*namespace\s+(\S+)`)
+
+	// reSectionStart matches a `section` or `section Foo` line. Group 1 is
+	// the optional section name (unused for FQ naming: unlike namespace,
+	// section does NOT prefix declaration names in Lean 4 — it only scopes
+	// `variable`/`include`). Tracked anyway so its matching `end` pops the
+	// right frame instead of a still-open namespace's. Checked against the
+	// comment-stripped line, and after reNoncomputableSection, so a plain
+	// `noncomputable section` line isn't double-matched (it isn't: this
+	// pattern requires "section" at the very start, which "noncomputable
+	// section" never is — the explicit regex is for clarity, not disambiguation).
+	reSectionStart = regexp.MustCompile(`^\s*section\b\s*(\S*)`)
+
+	// reNoncomputableSection matches a `noncomputable section` line, which
+	// opens an unnamed block like a plain `section` (confluent-trust#146:
+	// this opener was previously unframed, so its `end` popped whatever
+	// namespace/section happened to be open instead of a frame of its own).
+	reNoncomputableSection = regexp.MustCompile(`^\s*noncomputable\s+section\b`)
+
+	// reMutualStart matches a `mutual` block opener, which — like
+	// `noncomputable section` — opens an unnamed block whose `end` must pop
+	// a frame of its own, not an enclosing namespace's (confluent-trust#146).
+	reMutualStart = regexp.MustCompile(`^\s*mutual\b`)
+
+	// reBlockEnd matches an `end` or `end Foo.Bar` line closing the most
+	// recently opened namespace, section, noncomputable-section, or mutual
+	// block.
+	reBlockEnd = regexp.MustCompile(`^\s*end\b`)
 )
 
-// ParseLeanFile parses one .lean file and returns all TheoremDecl entries.
-// corpusRoot is used to compute the relative File path in each TheoremDecl.
-func ParseLeanFile(path string, corpusRoot string) ([]TheoremDecl, error) {
+// nsFrame is one open namespace/section/noncomputable-section/mutual block
+// tracked while scanning a file top-to-bottom. isNamespace distinguishes
+// namespace from the other three, since only a namespace block contributes
+// to FQName. label is a human-readable description of the block, used only
+// in an unbalanced-stack parse warning.
+type nsFrame struct {
+	name        string
+	label       string
+	isNamespace bool
+}
+
+// fqNameFor joins every open namespace frame's name (dot-joined, in nesting
+// order) with declName. Section frames on the stack are skipped — they
+// never prefix a declaration's name. Returns declName unchanged when no
+// namespace is open.
+func fqNameFor(stack []nsFrame, declName string) string {
+	var parts []string
+	for _, f := range stack {
+		if f.isNamespace {
+			parts = append(parts, f.name)
+		}
+	}
+	if len(parts) == 0 {
+		return declName
+	}
+	return strings.Join(parts, ".") + "." + declName
+}
+
+// ParseLeanFile parses one .lean file and returns all TheoremDecl entries,
+// plus any parse warnings (confluent-trust#146: an unbalanced
+// namespace/section/noncomputable-section/mutual nest, or a stray `end`
+// with nothing open to close). corpusRoot is used to compute the relative
+// File path in each TheoremDecl and in any warning.
+func ParseLeanFile(path string, corpusRoot string) ([]TheoremDecl, []string, error) {
 	data, err := os.ReadFile(path) // #nosec G304 -- path is corpus-relative; no user-supplied traversal risk
 	if err != nil {
-		return nil, fmt.Errorf("leanlink: read %s: %w", path, err)
+		return nil, nil, fmt.Errorf("leanlink: read %s: %w", path, err)
 	}
 
 	rel, err := filepath.Rel(corpusRoot, path)
@@ -70,19 +140,64 @@ func ParseLeanFile(path string, corpusRoot string) ([]TheoremDecl, error) {
 	// Strip comments from lines before sorry/axiom counting.
 	stripped := stripComments(lines)
 
-	// Find all declaration start positions.
+	// Find all declaration start positions, tracking the open
+	// namespace/section stack so each declaration can carry its FQName.
+	// The four block openers and `end` are matched against the
+	// comment-stripped line (confluent-trust#146): matching the raw line
+	// let a comment line that happened to start with "section" or "end"
+	// push or pop a phantom frame (real cases: QBP's CrystalHosting.lean:1823,
+	// InFlightAlgebra.lean:559). reDeclStart still matches the raw line,
+	// unaffected by this fix and not in #146's scope.
 	type declPos struct {
-		kind string
-		name string
-		line int // 0-indexed
+		kind   string
+		name   string
+		fqName string
+		line   int // 0-indexed
 	}
 
 	var positions []declPos
+	var warnings []string
+	var nsStack []nsFrame
 	for i, line := range lines {
-		m := reDeclStart.FindStringSubmatch(line)
-		if m != nil {
-			positions = append(positions, declPos{kind: m[1], name: m[2], line: i})
+		sline := stripped[i]
+		if reNoncomputableSection.MatchString(sline) {
+			nsStack = append(nsStack, nsFrame{isNamespace: false, label: "noncomputable section"})
+			continue
 		}
+		if reMutualStart.MatchString(sline) {
+			nsStack = append(nsStack, nsFrame{isNamespace: false, label: "mutual"})
+			continue
+		}
+		if m := reNamespaceStart.FindStringSubmatch(sline); m != nil {
+			nsStack = append(nsStack, nsFrame{name: m[1], isNamespace: true, label: "namespace " + m[1]})
+			continue
+		}
+		if m := reSectionStart.FindStringSubmatch(sline); m != nil {
+			label := "section"
+			if m[1] != "" {
+				label = "section " + m[1]
+			}
+			nsStack = append(nsStack, nsFrame{name: m[1], isNamespace: false, label: label})
+			continue
+		}
+		if reBlockEnd.MatchString(sline) {
+			if len(nsStack) == 0 {
+				warnings = append(warnings, fmt.Sprintf("%s:%d: end with no open namespace/section/mutual block to close", rel, i+1))
+				continue
+			}
+			nsStack = nsStack[:len(nsStack)-1]
+			continue
+		}
+		if m := reDeclStart.FindStringSubmatch(line); m != nil {
+			positions = append(positions, declPos{kind: m[1], name: m[2], fqName: fqNameFor(nsStack, m[2]), line: i})
+		}
+	}
+	if len(nsStack) > 0 {
+		open := make([]string, len(nsStack))
+		for i, f := range nsStack {
+			open[i] = f.label
+		}
+		warnings = append(warnings, fmt.Sprintf("%s: %d block(s) still open at EOF: %s", rel, len(nsStack), strings.Join(open, ", ")))
 	}
 
 	decls := make([]TheoremDecl, 0, len(positions))
@@ -104,6 +219,7 @@ func ParseLeanFile(path string, corpusRoot string) ([]TheoremDecl, error) {
 
 		decls = append(decls, TheoremDecl{
 			Name:        pos.name,
+			FQName:      pos.fqName,
 			Kind:        pos.kind,
 			File:        rel,
 			Line:        pos.line + 1, // convert to 1-indexed
@@ -112,13 +228,15 @@ func ParseLeanFile(path string, corpusRoot string) ([]TheoremDecl, error) {
 		})
 	}
 
-	return decls, nil
+	return decls, warnings, nil
 }
 
 // WalkCorpus walks corpusRoot for .lean files and returns all TheoremDecl
-// entries. Skips .lake/, .git/, and lake-manifest.json.
-func WalkCorpus(corpusRoot string) ([]TheoremDecl, error) {
+// entries, plus every file's parse warnings (confluent-trust#146; see
+// ParseLeanFile). Skips .lake/, .git/, and lake-manifest.json.
+func WalkCorpus(corpusRoot string) ([]TheoremDecl, []string, error) {
 	var all []TheoremDecl
+	var warnings []string
 	err := filepath.WalkDir(corpusRoot, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -136,14 +254,15 @@ func WalkCorpus(corpusRoot string) ([]TheoremDecl, error) {
 		if !strings.HasSuffix(name, ".lean") {
 			return nil
 		}
-		decls, err := ParseLeanFile(path, corpusRoot)
+		decls, w, err := ParseLeanFile(path, corpusRoot)
 		if err != nil {
 			return err
 		}
 		all = append(all, decls...)
+		warnings = append(warnings, w...)
 		return nil
 	})
-	return all, err
+	return all, warnings, err
 }
 
 // splitLines splits src into individual lines, preserving empty lines.
