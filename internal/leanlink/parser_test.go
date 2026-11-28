@@ -16,7 +16,7 @@ func TestParseLeanFile_SingleDeclaration(t *testing.T) {
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	decls, err := leanlink.ParseLeanFile(path, dir)
+	decls, _, err := leanlink.ParseLeanFile(path, dir)
 	if err != nil {
 		t.Fatalf("ParseLeanFile: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestParseLeanFile_SorryCountMultiple(t *testing.T) {
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	decls, err := leanlink.ParseLeanFile(path, dir)
+	decls, _, err := leanlink.ParseLeanFile(path, dir)
 	if err != nil {
 		t.Fatalf("ParseLeanFile: %v", err)
 	}
@@ -73,7 +73,7 @@ theorem baz : 1 = 1 := by
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	decls, err := leanlink.ParseLeanFile(path, dir)
+	decls, _, err := leanlink.ParseLeanFile(path, dir)
 	if err != nil {
 		t.Fatalf("ParseLeanFile: %v", err)
 	}
@@ -97,7 +97,7 @@ theorem qux : 2 = 2 := by
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	decls, err := leanlink.ParseLeanFile(path, dir)
+	decls, _, err := leanlink.ParseLeanFile(path, dir)
 	if err != nil {
 		t.Fatalf("ParseLeanFile: %v", err)
 	}
@@ -120,7 +120,7 @@ def gamma := 42
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	decls, err := leanlink.ParseLeanFile(path, dir)
+	decls, _, err := leanlink.ParseLeanFile(path, dir)
 	if err != nil {
 		t.Fatalf("ParseLeanFile: %v", err)
 	}
@@ -147,7 +147,7 @@ def Segre4SliceWitness.B₃ := 3
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	decls, err := leanlink.ParseLeanFile(path, dir)
+	decls, _, err := leanlink.ParseLeanFile(path, dir)
 	if err != nil {
 		t.Fatalf("ParseLeanFile: %v", err)
 	}
@@ -187,7 +187,7 @@ axiom ax₂ : True
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	decls, err := leanlink.ParseLeanFile(path, dir)
+	decls, _, err := leanlink.ParseLeanFile(path, dir)
 	if err != nil {
 		t.Fatalf("ParseLeanFile: %v", err)
 	}
@@ -223,7 +223,7 @@ end QBP.Foundations.Hurwitz
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	decls, err := leanlink.ParseLeanFile(path, dir)
+	decls, _, err := leanlink.ParseLeanFile(path, dir)
 	if err != nil {
 		t.Fatalf("ParseLeanFile: %v", err)
 	}
@@ -249,7 +249,7 @@ func TestParseLeanFile_FQNameNoNamespaceEqualsName(t *testing.T) {
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	decls, err := leanlink.ParseLeanFile(path, dir)
+	decls, _, err := leanlink.ParseLeanFile(path, dir)
 	if err != nil {
 		t.Fatalf("ParseLeanFile: %v", err)
 	}
@@ -284,7 +284,7 @@ end QBP.Foundations
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	decls, err := leanlink.ParseLeanFile(path, dir)
+	decls, _, err := leanlink.ParseLeanFile(path, dir)
 	if err != nil {
 		t.Fatalf("ParseLeanFile: %v", err)
 	}
@@ -301,11 +301,220 @@ end QBP.Foundations
 	}
 }
 
+// TestParseLeanFile_CommentLineStartingWithSectionIsIgnored covers
+// confluent-trust#146: a block-comment line that happens to start with
+// "section" (the real shape found in QBP's CrystalHosting.lean:1823) must
+// not push a phantom section frame — the block/section/end scan now reads
+// the comment-stripped line, not the raw one.
+func TestParseLeanFile_CommentLineStartingWithSectionIsIgnored(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "comment_section.lean")
+	src := `namespace QBP.Foundations
+
+/-! Some prose.
+section proves the algebraic core of that statement, not a real section.
+-/
+
+theorem real_case : True := trivial
+
+end QBP.Foundations
+`
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decls, warnings, err := leanlink.ParseLeanFile(path, dir)
+	if err != nil {
+		t.Fatalf("ParseLeanFile: %v", err)
+	}
+	if len(warnings) != 0 {
+		t.Errorf("warnings: want none, got %v", warnings)
+	}
+	if len(decls) != 1 {
+		t.Fatalf("expected 1 decl, got %d: %v", len(decls), decls)
+	}
+	want := "QBP.Foundations.real_case"
+	if decls[0].FQName != want {
+		t.Errorf("FQName: want %q, got %q", want, decls[0].FQName)
+	}
+}
+
+// TestParseLeanFile_CommentLineStartingWithEndIsIgnored covers
+// confluent-trust#146's second real shape (InFlightAlgebra.lean:559): a
+// block-comment line starting with "end" must not pop the real enclosing
+// namespace early.
+func TestParseLeanFile_CommentLineStartingWithEndIsIgnored(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "comment_end.lean")
+	src := `namespace QBP.Foundations
+
+/-! Some prose about the flow.  This
+end is strictly the membership statement, not a real end. -/
+
+theorem real_case : True := trivial
+
+end QBP.Foundations
+`
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decls, warnings, err := leanlink.ParseLeanFile(path, dir)
+	if err != nil {
+		t.Fatalf("ParseLeanFile: %v", err)
+	}
+	if len(warnings) != 0 {
+		t.Errorf("warnings: want none, got %v", warnings)
+	}
+	if len(decls) != 1 {
+		t.Fatalf("expected 1 decl, got %d: %v", len(decls), decls)
+	}
+	want := "QBP.Foundations.real_case"
+	if decls[0].FQName != want {
+		t.Errorf("FQName: want %q, got %q", want, decls[0].FQName)
+	}
+}
+
+// TestParseLeanFile_NoncomputableSectionFramedOnItsOwn covers
+// confluent-trust#146: `noncomputable section` was previously unframed, so
+// its `end` popped the enclosing namespace instead of a frame of its own.
+func TestParseLeanFile_NoncomputableSectionFramedOnItsOwn(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "noncomputable_section.lean")
+	src := `namespace QBP.Foundations
+
+noncomputable section
+
+theorem inside_noncomputable : True := trivial
+
+end
+
+theorem after_noncomputable : True := trivial
+
+end QBP.Foundations
+`
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decls, warnings, err := leanlink.ParseLeanFile(path, dir)
+	if err != nil {
+		t.Fatalf("ParseLeanFile: %v", err)
+	}
+	if len(warnings) != 0 {
+		t.Errorf("warnings: want none, got %v", warnings)
+	}
+	if len(decls) != 2 {
+		t.Fatalf("expected 2 decls, got %d: %v", len(decls), decls)
+	}
+	want := "QBP.Foundations.inside_noncomputable"
+	if decls[0].FQName != want {
+		t.Errorf("decl[0].FQName: want %q, got %q", want, decls[0].FQName)
+	}
+	want = "QBP.Foundations.after_noncomputable"
+	if decls[1].FQName != want {
+		t.Errorf("decl[1].FQName: want %q, got %q", want, decls[1].FQName)
+	}
+}
+
+// TestParseLeanFile_MutualFramedOnItsOwn covers confluent-trust#146's other
+// unframed opener: `mutual` must get its own frame so its `end` doesn't
+// close the enclosing namespace early.
+func TestParseLeanFile_MutualFramedOnItsOwn(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mutual.lean")
+	src := `namespace QBP.Foundations
+
+mutual
+theorem mutual_a : True := trivial
+theorem mutual_b : True := trivial
+end
+
+theorem after_mutual : True := trivial
+
+end QBP.Foundations
+`
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decls, warnings, err := leanlink.ParseLeanFile(path, dir)
+	if err != nil {
+		t.Fatalf("ParseLeanFile: %v", err)
+	}
+	if len(warnings) != 0 {
+		t.Errorf("warnings: want none, got %v", warnings)
+	}
+	if len(decls) != 3 {
+		t.Fatalf("expected 3 decls, got %d: %v", len(decls), decls)
+	}
+	wantNames := []string{
+		"QBP.Foundations.mutual_a",
+		"QBP.Foundations.mutual_b",
+		"QBP.Foundations.after_mutual",
+	}
+	for i, want := range wantNames {
+		if decls[i].FQName != want {
+			t.Errorf("decl[%d].FQName: want %q, got %q", i, want, decls[i].FQName)
+		}
+	}
+}
+
+// TestParseLeanFile_UnbalancedNamespaceWarnsAtEOF covers confluent-trust#146:
+// a namespace left open at EOF must fail loudly (a warning), not silently.
+func TestParseLeanFile_UnbalancedNamespaceWarnsAtEOF(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "unbalanced.lean")
+	src := `namespace QBP.Foundations
+
+theorem onlyDecl : True := trivial
+`
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decls, warnings, err := leanlink.ParseLeanFile(path, dir)
+	if err != nil {
+		t.Fatalf("ParseLeanFile: %v", err)
+	}
+	if len(decls) != 1 {
+		t.Fatalf("expected 1 decl, got %d: %v", len(decls), decls)
+	}
+	if len(warnings) != 1 {
+		t.Fatalf("expected 1 warning for the still-open namespace, got %d: %v", len(warnings), warnings)
+	}
+}
+
+// TestParseLeanFile_StrayEndWarns covers confluent-trust#146: an `end` with
+// nothing open to close must warn, not silently no-op.
+func TestParseLeanFile_StrayEndWarns(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "stray_end.lean")
+	src := `theorem oneDecl : True := trivial
+
+end
+`
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decls, warnings, err := leanlink.ParseLeanFile(path, dir)
+	if err != nil {
+		t.Fatalf("ParseLeanFile: %v", err)
+	}
+	if len(decls) != 1 {
+		t.Fatalf("expected 1 decl, got %d: %v", len(decls), decls)
+	}
+	if len(warnings) != 1 {
+		t.Fatalf("expected 1 warning for the stray end, got %d: %v", len(warnings), warnings)
+	}
+}
+
 func TestWalkCorpus_FindsAllTheorems(t *testing.T) {
 	t.Parallel()
 	// Use the checked-in testdata/lean fixture corpus.
 	corpusRoot := "../../testdata/lean"
-	decls, err := leanlink.WalkCorpus(corpusRoot)
+	decls, _, err := leanlink.WalkCorpus(corpusRoot)
 	if err != nil {
 		t.Fatalf("WalkCorpus: %v", err)
 	}
@@ -328,7 +537,7 @@ func TestWalkCorpus_FindsAllTheorems(t *testing.T) {
 func TestWalkCorpus_SedenionHasOneSorry(t *testing.T) {
 	t.Parallel()
 	corpusRoot := "../../testdata/lean"
-	decls, err := leanlink.WalkCorpus(corpusRoot)
+	decls, _, err := leanlink.WalkCorpus(corpusRoot)
 	if err != nil {
 		t.Fatalf("WalkCorpus: %v", err)
 	}
@@ -355,7 +564,7 @@ func TestParseLeanFile_AbbrevAndStructureKinds(t *testing.T) {
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	decls, err := leanlink.ParseLeanFile(path, dir)
+	decls, _, err := leanlink.ParseLeanFile(path, dir)
 	if err != nil {
 		t.Fatalf("ParseLeanFile: %v", err)
 	}

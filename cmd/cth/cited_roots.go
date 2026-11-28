@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/JamesPagetButler/confluent-trust/internal/leanlink"
 	"github.com/JamesPagetButler/confluent-trust/store"
@@ -70,9 +71,15 @@ func runCitedRoots(args []string) error {
 		return err
 	}
 
-	theorems, err := leanlink.WalkCorpus(corpusRoot)
+	theorems, warnings, err := leanlink.WalkCorpus(corpusRoot)
 	if err != nil {
 		return fmt.Errorf("cited-roots: walk corpus %s: %w", corpusRoot, err)
+	}
+	// confluent-trust#146: surface any unbalanced namespace/section/mutual
+	// nest so a silently-wrong FQName (and therefore root list) can't hide
+	// behind a clean exit.
+	for _, w := range warnings {
+		fmt.Fprintf(os.Stderr, "cited-roots: warning: %s\n", w)
 	}
 
 	results := leanlink.ResolveCitedNames(inv, theorems)
