@@ -205,6 +205,50 @@ func TestInvariant4_TheoryWithVerification_Negative(t *testing.T) {
 	}
 }
 
+// TestInvariant4_DerivationWithProofFields_Positive is confluent-trust#144:
+// PR #101 (beekeeper-approved) widened Invariant 4 to let provenance_kind
+// "derivation" carry proof_state/proof_language/theorems/verification —
+// a kernel-verified derived result showing its verified Lean without
+// over-claiming provenance_kind "proof" — but the Go invariant was never
+// updated to match the JSON schema + doc/SCHEMA-GUIDE.md, so every real
+// derivation anchor with verification evidence failed Validate().
+func TestInvariant4_DerivationWithProofFields_Positive(t *testing.T) {
+	a := baseAnchor("PROOF-inv4-derivation-pos")
+	a.ProvenanceKind = ProvenanceKindDerivation
+	a.ProofState = ProofStateVerified
+	a.ProofLanguage = proofLanguageLean4
+	a.Theorems = []TheoremRef{{Name: "thm", Status: TheoremStatusVerified}}
+	a.Verification = verificationRecord()
+	if err := a.Validate(); err != nil {
+		t.Errorf("expected valid: derivation may carry proof fields, got: %v", err)
+	}
+}
+
+// TestInvariant4_DerivationNeverEqualsProofKind guards the trust boundary
+// cartan flagged on #144's review (live-test seq6198): widening Invariant 4
+// to allow "derivation" alongside "proof" must never let a derivation be
+// read AS "proof" by a downstream grader. The kind value itself stays
+// distinct — carrying verification does not change what kind an anchor is
+// — and this is the whole basis for provenance_kind-keyed classification
+// (formal-grade / PROVEN / Gleipnir tier_F) staying correct regardless of
+// which proof-* fields are populated.
+func TestInvariant4_DerivationNeverEqualsProofKind(t *testing.T) {
+	a := baseAnchor("PROOF-inv4-derivation-kind-check")
+	a.ProvenanceKind = ProvenanceKindDerivation
+	a.ProofState = ProofStateVerified
+	a.Theorems = []TheoremRef{{Name: "thm", Status: TheoremStatusVerified}}
+	a.Verification = verificationRecord()
+	if err := a.Validate(); err != nil {
+		t.Fatalf("expected valid, got: %v", err)
+	}
+	if a.ProvenanceKind == ProvenanceKindProof {
+		t.Fatal("a derivation anchor must never compare equal to ProvenanceKindProof, even fully verified")
+	}
+	if a.ProvenanceKind != ProvenanceKindDerivation {
+		t.Errorf("ProvenanceKind: want derivation (unchanged by Validate), got %s", a.ProvenanceKind)
+	}
+}
+
 func TestInvariant4_TheoryWithNoProsFields_Positive(t *testing.T) {
 	a := baseAnchor("PROOF-inv4-theory-pos")
 	a.ProvenanceKind = ProvenanceKindTheory
