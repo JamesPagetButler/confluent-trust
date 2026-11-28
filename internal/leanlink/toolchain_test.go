@@ -14,7 +14,7 @@ func TestReadToolchain_ReturnsString(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadToolchain: %v", err)
 	}
-	const want = "leanprover/lean4:v4.30.0"
+	const want = "leanprover/lean4:v4.36.0"
 	if tc != want {
 		t.Errorf("ReadToolchain: want %q, got %q", want, tc)
 	}
@@ -49,7 +49,7 @@ func TestReadLakeManifest_ParsesMathlibAndStd(t *testing.T) {
 	if mathlib.SHA != "abc123def456789012345678901234567890abcd" {
 		t.Errorf("mathlib.SHA: got %q", mathlib.SHA)
 	}
-	if mathlib.Ref != "v4.30.0" {
+	if mathlib.Ref != "v4.36.0" {
 		t.Errorf("mathlib.Ref: got %q", mathlib.Ref)
 	}
 	if mathlib.URL != "https://github.com/leanprover-community/mathlib4" {

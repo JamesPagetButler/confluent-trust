@@ -6,7 +6,7 @@
       "rev": "abc123def456789012345678901234567890abcd",
       "name": "mathlib",
       "manifestFile": "lake-manifest.json",
-      "inputRev": "v4.30.0"
+      "inputRev": "v4.36.0"
     },
     {
       "url": "https://github.com/leanprover/std4",
@@ -14,7 +14,7 @@
       "rev": "deadbeef12345678901234567890abcdef123456",
       "name": "std",
       "manifestFile": "lake-manifest.json",
-      "inputRev": "v4.30.0"
+      "inputRev": "v4.36.0"
     }
   ]
 }
