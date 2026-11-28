@@ -26,11 +26,11 @@ func TestResolveCitedNames_ResolvesNamespaceQualifiedName(t *testing.T) {
 	t.Parallel()
 	inv := model.Inventory{
 		Anchors: []model.Anchor{
-			proofAnchorFor("PROOF-1", "Foundations/Hurwitz.lean", []string{"real_case"}),
+			proofAnchorFor("PROOF-1", "Foundations/Hurwitz.lean", []string{nameRealCase}),
 		},
 	}
 	theorems := []leanlink.TheoremDecl{
-		{Name: "real_case", FQName: "QBP.Foundations.Hurwitz.real_case", Kind: "theorem", File: "Foundations/Hurwitz.lean"},
+		{Name: nameRealCase, FQName: "QBP.Foundations.Hurwitz.real_case", Kind: kindTheorem, File: "Foundations/Hurwitz.lean"},
 	}
 	results := leanlink.ResolveCitedNames(inv, theorems)
 	if len(results) != 1 {
@@ -56,7 +56,7 @@ func TestResolveCitedNames_UnresolvedWhenNoMatch(t *testing.T) {
 		},
 	}
 	theorems := []leanlink.TheoremDecl{
-		{Name: "real_case", FQName: "QBP.Foundations.Hurwitz.real_case", Kind: "theorem", File: "Foundations/Hurwitz.lean"},
+		{Name: nameRealCase, FQName: "QBP.Foundations.Hurwitz.real_case", Kind: kindTheorem, File: "Foundations/Hurwitz.lean"},
 	}
 	results := leanlink.ResolveCitedNames(inv, theorems)
 	if len(results) != 1 {
@@ -85,7 +85,7 @@ func TestResolveCitedNames_AlreadyQualifiedCitationMatchesByFQName(t *testing.T)
 		},
 	}
 	theorems := []leanlink.TheoremDecl{
-		{Name: "eigenvalue_ratios", FQName: "QBP.GaugeBosons.eigenvalue_ratios", Kind: "theorem", File: "QBP/GaugeBosons.lean"},
+		{Name: "eigenvalue_ratios", FQName: "QBP.GaugeBosons.eigenvalue_ratios", Kind: kindTheorem, File: "QBP/GaugeBosons.lean"},
 	}
 	results := leanlink.ResolveCitedNames(inv, theorems)
 	if len(results) != 1 {
@@ -113,8 +113,8 @@ func TestResolveCitedNames_AmbiguousOnTwoDistinctFQNames(t *testing.T) {
 		},
 	}
 	theorems := []leanlink.TheoremDecl{
-		{Name: "step", FQName: "A.step", Kind: "theorem", File: "Shared.lean"},
-		{Name: "step", FQName: "B.step", Kind: "theorem", File: "Shared.lean"},
+		{Name: "step", FQName: "A.step", Kind: kindTheorem, File: "Shared.lean"},
+		{Name: "step", FQName: "B.step", Kind: kindTheorem, File: "Shared.lean"},
 	}
 	results := leanlink.ResolveCitedNames(inv, theorems)
 	if len(results) != 1 {
@@ -143,13 +143,13 @@ func TestResolveCitedNames_IgnoresFileMismatch(t *testing.T) {
 	t.Parallel()
 	inv := model.Inventory{
 		Anchors: []model.Anchor{
-			proofAnchorFor("PROOF-4", "Foundations/Hurwitz.lean", []string{"real_case"}),
+			proofAnchorFor("PROOF-4", "Foundations/Hurwitz.lean", []string{nameRealCase}),
 		},
 	}
 	// Same bare name, but declared in a DIFFERENT file — filterByFile must
 	// exclude it, leaving this unresolved rather than cross-file-matched.
 	theorems := []leanlink.TheoremDecl{
-		{Name: "real_case", FQName: "QBP.Other.real_case", Kind: "theorem", File: "Other.lean"},
+		{Name: nameRealCase, FQName: "QBP.Other.real_case", Kind: kindTheorem, File: "Other.lean"},
 	}
 	results := leanlink.ResolveCitedNames(inv, theorems)
 	if len(results) != 1 {
@@ -177,7 +177,7 @@ func TestFormatCitedNameResolutions_SurfacesUnresolvedAndAmbiguousFirst(t *testi
 	if unresolvedIdx < 0 || ambiguousIdx < 0 || resolvedIdx < 0 {
 		t.Fatalf("expected all three section headers present: %s", md)
 	}
-	if !(unresolvedIdx < resolvedIdx && ambiguousIdx < resolvedIdx) {
+	if unresolvedIdx >= resolvedIdx || ambiguousIdx >= resolvedIdx {
 		t.Errorf("expected Unresolved and Ambiguous sections before Resolved")
 	}
 }

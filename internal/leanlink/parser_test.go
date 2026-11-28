@@ -27,7 +27,7 @@ func TestParseLeanFile_SingleDeclaration(t *testing.T) {
 	if d.Name != "foo" {
 		t.Errorf("Name: want foo, got %q", d.Name)
 	}
-	if d.Kind != "theorem" {
+	if d.Kind != kindTheorem {
 		t.Errorf("Kind: want theorem, got %q", d.Kind)
 	}
 	if d.SorryCount != 0 {
@@ -230,7 +230,7 @@ end QBP.Foundations.Hurwitz
 	if len(decls) != 1 {
 		t.Fatalf("expected 1 decl, got %d", len(decls))
 	}
-	if decls[0].Name != "real_case" {
+	if decls[0].Name != nameRealCase {
 		t.Errorf("Name: want real_case, got %q", decls[0].Name)
 	}
 	want := "QBP.Foundations.Hurwitz.real_case"

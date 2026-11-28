@@ -11,6 +11,14 @@ import (
 
 const testLeanLanguage = "lean4"
 
+// Shared literals hoisted to named constants to satisfy goconst across this
+// package's test files (parser_test.go, reconcile_test.go,
+// resolve_cited_test.go all repeat these).
+const (
+	kindTheorem  = "theorem"
+	nameRealCase = "real_case"
+)
+
 func proofAnchor(id, proofFile string, sorryCount *int, theorems []model.TheoremRef) model.Anchor {
 	return model.Anchor{
 		ID:              id,
@@ -33,7 +41,7 @@ func intPtr(n int) *int { return &n }
 func synthTheorem(name, file string, sorryCount int) leanlink.TheoremDecl {
 	return leanlink.TheoremDecl{
 		Name:       name,
-		Kind:       "theorem",
+		Kind:       kindTheorem,
 		File:       file,
 		Line:       1,
 		SorryCount: sorryCount,

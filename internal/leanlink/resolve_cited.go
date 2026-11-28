@@ -12,12 +12,12 @@ import (
 type CitedNameStatus string
 
 const (
-	// CitedNameResolved: exactly one declaration in proof_file matches the
-	// cited bare name; Resolved carries its FQName.
+	// CitedNameResolved means exactly one declaration in proof_file matches
+	// the cited bare name; Resolved carries its FQName.
 	CitedNameResolved CitedNameStatus = "resolved"
-	// CitedNameUnresolved: no declaration in proof_file matches.
+	// CitedNameUnresolved means no declaration in proof_file matches.
 	CitedNameUnresolved CitedNameStatus = "unresolved"
-	// CitedNameAmbiguous: more than one distinct FQName in proof_file
+	// CitedNameAmbiguous means more than one distinct FQName in proof_file
 	// matches the cited bare name (e.g. the same short name declared under
 	// two different reopened namespaces in the same file).
 	CitedNameAmbiguous CitedNameStatus = "ambiguous"
@@ -37,11 +37,11 @@ type CitedNameResolution struct {
 	// Resolved is the fully-qualified declaration name. Populated only
 	// when Status == CitedNameResolved.
 	Resolved string
+	// Status is one of CitedNameResolved / CitedNameUnresolved / CitedNameAmbiguous.
+	Status CitedNameStatus
 	// Candidates lists every distinct FQName match found, for
 	// Status == CitedNameAmbiguous.
 	Candidates []string
-	// Status is one of CitedNameResolved / CitedNameUnresolved / CitedNameAmbiguous.
-	Status CitedNameStatus
 }
 
 // ResolveCitedNames computes, for every proof-bearing anchor's cited
