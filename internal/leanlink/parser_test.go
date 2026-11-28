@@ -206,6 +206,101 @@ axiom ax₂ : True
 	}
 }
 
+// TestParseLeanFile_FQNameFromNamespace exercises cartan's seq6172 ask: a
+// theorem declared inside `namespace X.Y ... end X.Y` must carry its fully
+// qualified name (X.Y.theorem), not just the bare identifier written after
+// the keyword, so ClosureDump can be given a real constant name.
+func TestParseLeanFile_FQNameFromNamespace(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ns.lean")
+	src := `namespace QBP.Foundations.Hurwitz
+
+theorem real_case : True := trivial
+
+end QBP.Foundations.Hurwitz
+`
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decls, err := leanlink.ParseLeanFile(path, dir)
+	if err != nil {
+		t.Fatalf("ParseLeanFile: %v", err)
+	}
+	if len(decls) != 1 {
+		t.Fatalf("expected 1 decl, got %d", len(decls))
+	}
+	if decls[0].Name != "real_case" {
+		t.Errorf("Name: want real_case, got %q", decls[0].Name)
+	}
+	want := "QBP.Foundations.Hurwitz.real_case"
+	if decls[0].FQName != want {
+		t.Errorf("FQName: want %q, got %q", want, decls[0].FQName)
+	}
+}
+
+// TestParseLeanFile_FQNameNoNamespaceEqualsName covers the no-namespace
+// case: FQName must equal Name, not gain a stray leading dot.
+func TestParseLeanFile_FQNameNoNamespaceEqualsName(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bare.lean")
+	src := `theorem standalone : True := trivial`
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decls, err := leanlink.ParseLeanFile(path, dir)
+	if err != nil {
+		t.Fatalf("ParseLeanFile: %v", err)
+	}
+	if len(decls) != 1 {
+		t.Fatalf("expected 1 decl, got %d", len(decls))
+	}
+	if decls[0].FQName != decls[0].Name {
+		t.Errorf("FQName: want equal to Name (%q), got %q", decls[0].Name, decls[0].FQName)
+	}
+}
+
+// TestParseLeanFile_FQNameSectionDoesNotPrefix covers the distinction that
+// gave rise to this feature: a `section` block (even a named one) never
+// contributes to FQName — only `namespace` does. A regression here would
+// silently mislabel every theorem inside a named section.
+func TestParseLeanFile_FQNameSectionDoesNotPrefix(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "section.lean")
+	src := `namespace QBP.Foundations
+
+section Instances
+
+theorem inside_section : True := trivial
+
+end Instances
+
+theorem after_section : True := trivial
+
+end QBP.Foundations
+`
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decls, err := leanlink.ParseLeanFile(path, dir)
+	if err != nil {
+		t.Fatalf("ParseLeanFile: %v", err)
+	}
+	if len(decls) != 2 {
+		t.Fatalf("expected 2 decls, got %d: %v", len(decls), decls)
+	}
+	want := "QBP.Foundations.inside_section"
+	if decls[0].FQName != want {
+		t.Errorf("decl[0].FQName: want %q, got %q", want, decls[0].FQName)
+	}
+	want = "QBP.Foundations.after_section"
+	if decls[1].FQName != want {
+		t.Errorf("decl[1].FQName: want %q, got %q", want, decls[1].FQName)
+	}
+}
+
 func TestWalkCorpus_FindsAllTheorems(t *testing.T) {
 	t.Parallel()
 	// Use the checked-in testdata/lean fixture corpus.

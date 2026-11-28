@@ -15,8 +15,15 @@ import (
 
 // TheoremDecl captures one declaration found in a .lean file.
 type TheoremDecl struct {
-	// Name is the theorem / lemma / example / def / abbrev / structure identifier.
+	// Name is the theorem / lemma / example / def / abbrev / structure identifier,
+	// exactly as written after the keyword (no enclosing namespace prefix).
 	Name string
+	// FQName is Name prefixed with every enclosing `namespace ... end` block
+	// active at the declaration (dot-joined), per Lean 4's actual naming rule
+	// (`section` blocks do NOT contribute a prefix). Equal to Name when no
+	// namespace is open. Best-effort: a namespace/end this file's own parser
+	// cannot see (e.g. opened in an included file) is not reflected.
+	FQName string
 	// Kind is one of "theorem", "lemma", "example", "def", "abbrev", or
 	// "structure". Only "theorem" and "lemma" count as an actual proof
 	// obligation (see isProofKind in reconcile.go, confluent-trust#130).
@@ -51,7 +58,48 @@ var (
 	// reAxiomDecl matches an inline axiom declaration and captures the name.
 	// Group 1 = axiom name. Same Unicode-aware class as reDeclStart (CTH #125).
 	reAxiomDecl = regexp.MustCompile(`\baxiom\s+([\p{L}_][\p{L}\p{N}_'.!?]*)`)
+
+	// reNamespaceStart matches a `namespace Foo.Bar` line. Group 1 = the
+	// (possibly dotted) namespace name. Namespace blocks prefix every
+	// declaration inside them with their name, per Lean 4 naming rules.
+	reNamespaceStart = regexp.MustCompile(`^\s*namespace\s+(\S+)`)
+
+	// reSectionStart matches a `section` or `section Foo` line. Group 1 is
+	// the optional section name (unused for FQ naming: unlike namespace,
+	// section does NOT prefix declaration names in Lean 4 — it only scopes
+	// `variable`/`include`). Tracked anyway so its matching `end` pops the
+	// right frame instead of a still-open namespace's.
+	reSectionStart = regexp.MustCompile(`^\s*section\b\s*(\S*)`)
+
+	// reBlockEnd matches an `end` or `end Foo.Bar` line closing the most
+	// recently opened namespace or section block.
+	reBlockEnd = regexp.MustCompile(`^\s*end\b`)
 )
+
+// nsFrame is one open namespace or section block tracked while scanning a
+// file top-to-bottom. isNamespace distinguishes the two, since only a
+// namespace block contributes to FQName.
+type nsFrame struct {
+	name        string
+	isNamespace bool
+}
+
+// fqNameFor joins every open namespace frame's name (dot-joined, in nesting
+// order) with declName. Section frames on the stack are skipped — they
+// never prefix a declaration's name. Returns declName unchanged when no
+// namespace is open.
+func fqNameFor(stack []nsFrame, declName string) string {
+	var parts []string
+	for _, f := range stack {
+		if f.isNamespace {
+			parts = append(parts, f.name)
+		}
+	}
+	if len(parts) == 0 {
+		return declName
+	}
+	return strings.Join(parts, ".") + "." + declName
+}
 
 // ParseLeanFile parses one .lean file and returns all TheoremDecl entries.
 // corpusRoot is used to compute the relative File path in each TheoremDecl.
@@ -70,18 +118,34 @@ func ParseLeanFile(path string, corpusRoot string) ([]TheoremDecl, error) {
 	// Strip comments from lines before sorry/axiom counting.
 	stripped := stripComments(lines)
 
-	// Find all declaration start positions.
+	// Find all declaration start positions, tracking the open
+	// namespace/section stack so each declaration can carry its FQName.
 	type declPos struct {
-		kind string
-		name string
-		line int // 0-indexed
+		kind   string
+		name   string
+		fqName string
+		line   int // 0-indexed
 	}
 
 	var positions []declPos
+	var nsStack []nsFrame
 	for i, line := range lines {
-		m := reDeclStart.FindStringSubmatch(line)
-		if m != nil {
-			positions = append(positions, declPos{kind: m[1], name: m[2], line: i})
+		if m := reNamespaceStart.FindStringSubmatch(line); m != nil {
+			nsStack = append(nsStack, nsFrame{name: m[1], isNamespace: true})
+			continue
+		}
+		if m := reSectionStart.FindStringSubmatch(line); m != nil {
+			nsStack = append(nsStack, nsFrame{name: m[1], isNamespace: false})
+			continue
+		}
+		if reBlockEnd.MatchString(line) {
+			if len(nsStack) > 0 {
+				nsStack = nsStack[:len(nsStack)-1]
+			}
+			continue
+		}
+		if m := reDeclStart.FindStringSubmatch(line); m != nil {
+			positions = append(positions, declPos{kind: m[1], name: m[2], fqName: fqNameFor(nsStack, m[2]), line: i})
 		}
 	}
 
@@ -104,6 +168,7 @@ func ParseLeanFile(path string, corpusRoot string) ([]TheoremDecl, error) {
 
 		decls = append(decls, TheoremDecl{
 			Name:        pos.name,
+			FQName:      pos.fqName,
 			Kind:        pos.kind,
 			File:        rel,
 			Line:        pos.line + 1, // convert to 1-indexed
