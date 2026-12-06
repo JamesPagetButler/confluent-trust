@@ -408,3 +408,54 @@ func TestAdverseFindingRequired(t *testing.T) {
 	}
 	runValidateCases(t, tests)
 }
+
+// TestMeasuredErrorGuards exercises the v0.3.8 schema guards of
+// confluent-trust#135 (AC6–AC8), filed from the QBP#862 Red Team: a negative
+// error, a one-sided asymmetric pair, and a symmetric error alongside the pair
+// were each accepted before. Each rule has a valid boundary and a rejected case.
+func TestMeasuredErrorGuards(t *testing.T) {
+	tests := []struct {
+		name    string
+		data    string
+		wantErr bool
+	}{
+		// AC6: non-negative
+		{"AC6 symmetric error 0 is valid (boundary; zero error with nonzero discrepancy is a real case)", anchorDoc(`,"measured_value":1,"measured_error":0,"measured_source":"PDG 2024"`), false},
+		{"AC6 symmetric error positive is valid", anchorDoc(`,"measured_error":0.009`), false},
+		{"AC6 negative symmetric error is rejected", anchorDoc(`,"measured_error":-0.009`), true},
+		{"AC6 negative measured_error_plus is rejected", anchorDoc(`,"measured_error_plus":-0.1,"measured_error_minus":0.1`), true},
+		{"AC6 negative measured_error_minus is rejected", anchorDoc(`,"measured_error_plus":0.1,"measured_error_minus":-0.1`), true},
+		// AC7: both or neither
+		{"AC7 complete asymmetric pair is valid", anchorDoc(`,"measured_error_plus":0.1,"measured_error_minus":0.2`), false},
+		{"AC7 pair with zero side is valid", anchorDoc(`,"measured_error_plus":0,"measured_error_minus":0.2`), false},
+		{"AC7 plus without minus is rejected", anchorDoc(`,"measured_error_plus":0.1`), true},
+		{"AC7 minus without plus is rejected", anchorDoc(`,"measured_error_minus":0.2`), true},
+		// AC8: pair excludes the symmetric form
+		{"AC8 symmetric error alongside the full pair is rejected", anchorDoc(`,"measured_error":0.1,"measured_error_plus":0.1,"measured_error_minus":0.2`), true},
+		{"AC8 symmetric error with only plus is rejected (by AC7 and AC8)", anchorDoc(`,"measured_error":0.1,"measured_error_plus":0.1`), true},
+		{"AC8 neither form present is valid", anchorDoc(`,"measured_value":1`), false},
+	}
+	runValidateCases(t, tests)
+}
+
+// TestFitSigmaFieldsV038 covers the canonical filing of the QBP#809 phase-1
+// fields (confluent-trust#135 AC2–AC4).
+func TestFitSigmaFieldsV038(t *testing.T) {
+	entry := `{"date":"2026-12-02T18:00:00Z","predicted_value":1.5,"source":"unresolved","ledger_version":"809-x","fit_sigma":null}`
+	tests := []struct {
+		name    string
+		data    string
+		wantErr bool
+	}{
+		{"AC2 empty measured_source is rejected", anchorDoc(`,"measured_source":""`), true},
+		{"AC2 non-empty measured_source is valid", anchorDoc(`,"measured_source":"PDG 2024"`), false},
+		{"AC3 fit_sigma number is valid", anchorDoc(`,"fit_sigma":2.5`), false},
+		{"AC3 fit_sigma null without reason is rejected", anchorDoc(`,"fit_sigma":null`), true},
+		{"AC3 fit_sigma null with reason is valid", anchorDoc(`,"fit_sigma":null,"fit_sigma_reason":"no 1σ error pinned"`), false},
+		{"AC3 fit_sigma null with empty reason is rejected", anchorDoc(`,"fit_sigma":null,"fit_sigma_reason":""`), true},
+		{"AC4 well-formed fit_history entry is valid", anchorDoc(`,"fit_history":[` + entry + `]`), false},
+		{"AC4 fit_history entry missing ledger_version is rejected", anchorDoc(`,"fit_history":[{"date":"d","predicted_value":1,"source":"s","fit_sigma":null}]`), true},
+		{"AC4 fit_history entry with empty source is rejected", anchorDoc(`,"fit_history":[{"date":"d","predicted_value":1,"source":"","ledger_version":"v","fit_sigma":1}]`), true},
+	}
+	runValidateCases(t, tests)
+}
